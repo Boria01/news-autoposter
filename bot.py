@@ -15,10 +15,13 @@ CHANNEL_ID = "@glavnoe_chasa"
 MAX_BOT_TOKEN = os.environ.get("MAX_BOT_TOKEN", "").strip()
 MAX_CHAT_ID = os.environ.get("MAX_CHAT_ID", "").strip()
 
-# Ссылки для подписи внизу каждого поста (пустые ссылки отображаются как обычный текст без ошибки API)
+VK_TOKEN = os.environ.get("VK_TOKEN", "").strip()
+VK_GROUP_ID = os.environ.get("VK_GROUP_ID", "").strip().lstrip("-")
+VK_API_VERSION = "5.199"
+
 TG_URL = "https://t.me/glavnoe_chasa"
 MAX_URL = "https://max.ru/channel_glavnoe_chasa"
-VK_URL = ""
+VK_URL = "https://vk.ru/glavnoe_chasa"
 
 
 def build_post_footer():
@@ -231,12 +234,103 @@ def send_max_message(text_html, image_url=None):
         return False
 
 
+def format_vk_text(text_html):
+    body = text_html.replace(POST_FOOTER, "")
+    body = re.sub(r'<[^>]+>', '', body)
+    body = html.unescape(body).strip()
+
+    vk_links = []
+    for name, url in [("Telegram", TG_URL), ("Max", MAX_URL), ("ВКонтакте", VK_URL)]:
+        if url.strip():
+            vk_links.append(f"{name}: {url.strip()}")
+
+    if vk_links:
+        return body + "\n\n" + "\n".join(vk_links)
+    return body
+
+
+def send_vk_message(text_html, image_url=None):
+    if not VK_TOKEN or not VK_GROUP_ID:
+        return False
+
+    try:
+        attachments = []
+        if image_url:
+            img_resp = requests.get(image_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=12)
+            if img_resp.status_code == 200 and img_resp.content:
+                up_srv = requests.post(
+                    "https://api.vk.com/method/photos.getWallUploadServer",
+                    data={
+                        "group_id": VK_GROUP_ID,
+                        "access_token": VK_TOKEN,
+                        "v": VK_API_VERSION
+                    },
+                    timeout=15
+                ).json()
+
+                upload_url = up_srv.get("response", {}).get("upload_url")
+                if upload_url:
+                    up_res = requests.post(
+                        upload_url,
+                        files={"photo": ("image.jpg", img_resp.content, "image/jpeg")},
+                        timeout=25
+                    ).json()
+
+                    if up_res.get("photo"):
+                        saved = requests.post(
+                            "https://api.vk.com/method/photos.saveWallPhoto",
+                            data={
+                                "group_id": VK_GROUP_ID,
+                                "photo": up_res["photo"],
+                                "server": up_res["server"],
+                                "hash": up_res["hash"],
+                                "access_token": VK_TOKEN,
+                                "v": VK_API_VERSION
+                            },
+                            timeout=15
+                        ).json()
+
+                        photo_list = saved.get("response", [])
+                        if photo_list:
+                            p = photo_list[0]
+                            attachments.append(f"photo{p['owner_id']}_{p['id']}")
+                else:
+                    print(f"VK ошибка getWallUploadServer: {up_srv.get('error', up_srv)}")
+
+        post_data = {
+            "owner_id": f"-{VK_GROUP_ID}",
+            "from_group": 1,
+            "message": format_vk_text(text_html)[:3900],
+            "access_token": VK_TOKEN,
+            "v": VK_API_VERSION
+        }
+        if attachments:
+            post_data["attachments"] = ",".join(attachments)
+
+        res = requests.post(
+            "https://api.vk.com/method/wall.post",
+            data=post_data,
+            timeout=20
+        ).json()
+
+        if "response" in res:
+            print("VK: пост успешно опубликован.")
+            return True
+        else:
+            print(f"VK ошибка wall.post: {res.get('error', res)}")
+            return False
+    except Exception as e:
+        print(f"VK исключение при отправке: {e}")
+        return False
+
+
 def send_text_message(text):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
     try:
         r = requests.post(url, json={"chat_id": CHANNEL_ID, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}, timeout=15)
         if r.status_code == 200:
             send_max_message(text)
+            send_vk_message(text)
             return True
         return False
     except Exception as e:
@@ -392,6 +486,7 @@ def send_photo_post(caption_html, image_url):
 
     if tg_ok:
         send_max_message(caption_html, image_url=image_url)
+        send_vk_message(caption_html, image_url=image_url)
     return tg_ok
 
 
