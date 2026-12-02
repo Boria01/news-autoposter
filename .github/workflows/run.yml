@@ -27,7 +27,6 @@ jobs:
 
       - name: Устанавливаем зависимости
         run: pip install feedparser requests Pillow
-        
 
       - name: Запускаем бота
         env:
