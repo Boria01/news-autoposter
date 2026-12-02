@@ -259,9 +259,8 @@ def send_vk_message(text_html, image_url=None):
             img_resp = requests.get(image_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=12)
             if img_resp.status_code == 200 and img_resp.content:
                 up_srv = requests.post(
-                    "https://api.vk.com/method/docs.getWallUploadServer",
+                    "https://api.vk.com/method/photos.getMessagesUploadServer",
                     data={
-                        "group_id": VK_GROUP_ID,
                         "access_token": VK_TOKEN,
                         "v": VK_API_VERSION
                     },
@@ -272,29 +271,33 @@ def send_vk_message(text_html, image_url=None):
                 if upload_url:
                     up_res = requests.post(
                         upload_url,
-                        files={"file": ("news_image.jpg", img_resp.content, "image/jpeg")},
+                        files={"photo": ("image.jpg", img_resp.content, "image/jpeg")},
                         timeout=25
                     ).json()
 
-                    if up_res.get("file"):
+                    if up_res.get("photo"):
                         saved = requests.post(
-                            "https://api.vk.com/method/docs.save",
+                            "https://api.vk.com/method/photos.saveMessagesPhoto",
                             data={
-                                "file": up_res["file"],
-                                "title": "news_image.jpg",
+                                "photo": up_res["photo"],
+                                "server": up_res["server"],
+                                "hash": up_res["hash"],
                                 "access_token": VK_TOKEN,
                                 "v": VK_API_VERSION
                             },
                             timeout=15
                         ).json()
 
-                        doc_obj = saved.get("response", {}).get("doc")
-                        if doc_obj:
-                            attachments.append(f"doc{doc_obj['owner_id']}_{doc_obj['id']}")
+                        photo_list = saved.get("response", [])
+                        if photo_list:
+                            p = photo_list[0]
+                            attachments.append(f"photo{p['owner_id']}_{p['id']}")
                         else:
-                            print(f"VK ошибка docs.save: {saved.get('error', saved)}")
+                            print(f"VK ошибка saveMessagesPhoto: {saved.get('error', saved)}")
+                    else:
+                        print(f"VK пустой ответ загрузки файла: {up_res}")
                 else:
-                    print(f"VK ошибка docs.getWallUploadServer: {up_srv.get('error', up_srv)}")
+                    print(f"VK ошибка getMessagesUploadServer: {up_srv.get('error', up_srv)}")
 
         post_data = {
             "owner_id": f"-{VK_GROUP_ID}",
