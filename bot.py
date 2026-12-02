@@ -15,21 +15,13 @@ CHANNEL_ID = "@glavnoe_chasa"
 MAX_BOT_TOKEN = os.environ.get("MAX_BOT_TOKEN", "").strip()
 MAX_CHAT_ID = os.environ.get("MAX_CHAT_ID", "").strip()
 
-VK_TOKEN = os.environ.get("VK_TOKEN", "").strip()
-VK_GROUP_ID = re.sub(r'\D', '', os.environ.get("VK_GROUP_ID", ""))
-VK_API_VERSION = "5.199"
-
 TG_URL = "https://t.me/glavnoe_chasa"
 MAX_URL = "https://max.ru/channel_glavnoe_chasa"
 VK_URL = "https://vk.ru/glavnoe_chasa"
 
 
 def build_post_footer():
-    links = [
-        ("Telegram", TG_URL),
-        ("Max", MAX_URL),
-        ("ВКонтакте", VK_URL),
-    ]
+    links = [("Telegram", TG_URL), ("Max", MAX_URL), ("ВКонтакте", VK_URL)]
     parts = [f'<a href="{url}">{name}</a>' if url.strip() else name for name, url in links]
     return "\n\n" + " | ".join(parts)
 
@@ -174,94 +166,31 @@ def send_max_message(text_html, image_url=None):
         return False
     headers = {"Authorization": MAX_BOT_TOKEN}
     attachments = []
-
     try:
         if image_url:
             img_resp = requests.get(image_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=12)
             if img_resp.status_code == 200 and img_resp.content:
-                up_req = requests.post(
-                    "https://platform-api.max.ru/uploads",
-                    params={"type": "image"},
-                    headers=headers,
-                    timeout=15
-                )
-                if up_req.status_code == 200:
-                    upload_url = up_req.json().get("url")
-                    if upload_url:
-                        file_up = requests.post(
-                            upload_url,
-                            files={"data": ("image.jpg", img_resp.content, "image/jpeg")},
-                            timeout=25
-                        )
-                        if file_up.status_code == 200:
-                            up_data = file_up.json()
-                            img_token = up_data.get("token")
-                            if not img_token and isinstance(up_data.get("photos"), dict):
-                                first_photo = next(iter(up_data["photos"].values()), {})
-                                img_token = first_photo.get("token")
-                            if img_token:
-                                attachments.append({
-                                    "type": "image",
-                                    "payload": {"token": img_token}
-                                })
+                up_req = requests.post("https://platform-api.max.ru/uploads", params={"type": "image"}, headers=headers, timeout=15)
+                if up_req.status_code == 200 and up_req.json().get("url"):
+                    file_up = requests.post(up_req.json()["url"], files={"data": ("image.jpg", img_resp.content, "image/jpeg")}, timeout=25)
+                    if file_up.status_code == 200:
+                        up_data = file_up.json()
+                        img_token = up_data.get("token") or (next(iter(up_data["photos"].values()), {}).get("token") if isinstance(up_data.get("photos"), dict) else None)
+                        if img_token:
+                            attachments.append({"type": "image", "payload": {"token": img_token}})
 
-        payload = {
-            "text": text_html[:3900],
-            "format": "html"
-        }
+        payload = {"text": text_html[:3900], "format": "html"}
         if attachments:
             payload["attachments"] = attachments
 
-        msg_resp = requests.post(
-            "https://platform-api.max.ru/messages",
-            params={"chat_id": MAX_CHAT_ID},
-            headers={**headers, "Content-Type": "application/json"},
-            json=payload,
-            timeout=20
-        )
+        msg_resp = requests.post("https://platform-api.max.ru/messages", params={"chat_id": MAX_CHAT_ID}, headers={**headers, "Content-Type": "application/json"}, json=payload, timeout=20)
         if msg_resp.status_code == 200:
             print("MAX: пост успешно опубликован.")
             return True
-        else:
-            print(f"MAX ошибка отправки ({msg_resp.status_code}): {msg_resp.text[:200]}")
-            return False
+        print(f"MAX ошибка отправки ({msg_resp.status_code}): {msg_resp.text[:200]}")
+        return False
     except Exception as e:
         print(f"MAX исключение: {e}")
-        return False
-def format_vk_text(text_html):
-    body = text_html.replace(POST_FOOTER, "")
-    body = re.sub(r'<[^>]+>', '', body)
-    body = html.unescape(body).strip()
-    vk_links = [f"{name}: {url.strip()}" for name, url in [("Telegram", TG_URL), ("Max", MAX_URL), ("ВКонтакте", VK_URL)] if url.strip()]
-    return (body + "\n\n" + "\n".join(vk_links)) if vk_links else body
-
-
-def send_vk_message(text_html, source_url=None):
-    if not VK_TOKEN or not VK_GROUP_ID:
-        return False
-    try:
-        base_data = {
-            "owner_id": f"-{VK_GROUP_ID}",
-            "from_group": 1,
-            "message": format_vk_text(text_html)[:3900],
-            "access_token": VK_TOKEN,
-            "v": VK_API_VERSION
-        }
-        if source_url:
-            res = requests.post("https://api.vk.com/method/wall.post", data={**base_data, "attachments": source_url}, timeout=20).json()
-            if "response" in res:
-                print("VK: пост с картинкой опубликован.")
-                return True
-            print(f"VK: не удалось прикрепить превью, публикуем текстом ({res.get('error', {}).get('error_msg', '')})")
-
-        res = requests.post("https://api.vk.com/method/wall.post", data=base_data, timeout=20).json()
-        if "response" in res:
-            print("VK: пост успешно опубликован.")
-            return True
-        print(f"VK ошибка wall.post: {res}")
-        return False
-    except Exception as e:
-        print(f"VK исключение: {e}")
         return False
 
 
@@ -271,7 +200,6 @@ def send_text_message(text):
         r = requests.post(url, json={"chat_id": CHANNEL_ID, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}, timeout=15)
         if r.status_code == 200:
             send_max_message(text)
-            send_vk_message(text)
             return True
         return False
     except Exception as e:
@@ -298,10 +226,8 @@ def try_publish_evening_digest(now_msk):
     if not body or len(body) < 200:
         return False
     date_label = f"{now_msk.day} {MONTHS_RU[now_msk.month]} {now_msk.year}"
-    max_digest_len = 4080 - len(POST_FOOTER)
-    digest_body = f"🗞 <b>{date_label} — итоги дня</b>\n\n{html.escape(body)}"[:max_digest_len]
-    full_digest = digest_body + POST_FOOTER
-    if send_text_message(full_digest):
+    digest_body = f"🗞 <b>{date_label} — итоги дня</b>\n\n{html.escape(body)}"[:4080 - len(POST_FOOTER)]
+    if send_text_message(digest_body + POST_FOOTER):
         conn = sqlite3.connect("news_history.db")
         conn.execute("INSERT OR IGNORE INTO daily_digests (date_key, published_at) VALUES (?, ?)", (date_key, time.time()))
         conn.commit()
@@ -330,8 +256,7 @@ def clean_text(raw_html):
 def is_bad_content(link, title, summary):
     if any(p in link.lower() for p in BAD_URL_PARTS):
         return True
-    full = (title + " " + summary).lower()
-    return any(w in full for w in STOP_WORDS)
+    return any(w in (title + " " + summary).lower() for w in STOP_WORDS)
 
 
 def is_day_mode():
@@ -408,8 +333,7 @@ def send_photo_post(caption_html, image_url):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
     if len(caption_html) > 1015:
         body_part = caption_html.replace(POST_FOOTER, "")
-        limit = 1012 - len(POST_FOOTER)
-        cut = body_part[:limit]
+        cut = body_part[:1012 - len(POST_FOOTER)]
         sp = cut.rfind(" ")
         caption_html = (cut[:sp] if sp > 400 else cut) + "..." + POST_FOOTER
 
@@ -428,7 +352,6 @@ def send_photo_post(caption_html, image_url):
 
     if tg_ok:
         send_max_message(caption_html, image_url=image_url)
-        send_vk_message(caption_html, source_url=image_url)
     return tg_ok
 
 
@@ -483,7 +406,7 @@ def publish_top_news():
         now = datetime.now(timezone(timedelta(hours=3)))
         if now.minute in (29, 59):
             time.sleep(60 - now.second)
-            
+
         if send_photo_post(post_html, best["image_url"]):
             print(f"[{now_msk.strftime('%H:%M')} МСК] Опубликовано ({len(post_html)} зн.): {best['title']}")
             mark_as_posted(best["link"], best["title"], best["keywords"])
@@ -493,4 +416,4 @@ def publish_top_news():
 if __name__ == "__main__":
     init_db()
     publish_top_news()
-    
+        
