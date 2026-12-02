@@ -250,9 +250,9 @@ def send_vk_message(text_html, source_url=None):
         if source_url:
             res = requests.post("https://api.vk.com/method/wall.post", data={**base_data, "attachments": source_url}, timeout=20).json()
             if "response" in res:
-                print("VK: пост со ссылкой и картинкой опубликован.")
+                print("VK: пост с картинкой опубликован.")
                 return True
-            print(f"VK: сайт не отдал картинку для сниппета, публикуем без карточки ({res.get('error', {}).get('error_msg', '')})")
+            print(f"VK: не удалось прикрепить превью, публикуем текстом ({res.get('error', {}).get('error_msg', '')})")
 
         res = requests.post("https://api.vk.com/method/wall.post", data=base_data, timeout=20).json()
         if "response" in res:
@@ -263,7 +263,6 @@ def send_vk_message(text_html, source_url=None):
     except Exception as e:
         print(f"VK исключение: {e}")
         return False
-        
 
 
 def send_text_message(text):
@@ -405,7 +404,7 @@ def format_post_html(title, raw_body):
     return out + POST_FOOTER
 
 
-def send_photo_post(caption_html, image_url, source_url=None):
+def send_photo_post(caption_html, image_url):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
     if len(caption_html) > 1015:
         body_part = caption_html.replace(POST_FOOTER, "")
@@ -429,7 +428,7 @@ def send_photo_post(caption_html, image_url, source_url=None):
 
     if tg_ok:
         send_max_message(caption_html, image_url=image_url)
-                send_vk_message(caption_html, source_url=image_url)
+        send_vk_message(caption_html, source_url=image_url)
     return tg_ok
 
 
@@ -485,7 +484,7 @@ def publish_top_news():
         if now.minute in (29, 59):
             time.sleep(60 - now.second)
             
-        if send_photo_post(post_html, best["image_url"], source_url=best["link"]):
+        if send_photo_post(post_html, best["image_url"]):
             print(f"[{now_msk.strftime('%H:%M')} МСК] Опубликовано ({len(post_html)} зн.): {best['title']}")
             mark_as_posted(best["link"], best["title"], best["keywords"])
             return
@@ -494,3 +493,4 @@ def publish_top_news():
 if __name__ == "__main__":
     init_db()
     publish_top_news()
+    
