@@ -232,7 +232,6 @@ def send_max_message(text_html, image_url=None):
     body = text_html.replace(POST_FOOTER, "")
     body = re.sub(r'<[^>]+>', '', body)
     body = html.unescape(body).strip()
-
     vk_links = [f"{name}: {url.strip()}" for name, url in [("Telegram", TG_URL), ("Max", MAX_URL), ("ВКонтакте", VK_URL)] if url.strip()]
     return (body + "\n\n" + "\n".join(vk_links)) if vk_links else body
 
