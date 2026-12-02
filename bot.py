@@ -228,7 +228,7 @@ def send_max_message(text_html, image_url=None):
     except Exception as e:
         print(f"MAX исключение: {e}")
         return False
-        def format_vk_text(text_html):
+def format_vk_text(text_html):
     body = text_html.replace(POST_FOOTER, "")
     body = re.sub(r'<[^>]+>', '', body)
     body = html.unescape(body).strip()
