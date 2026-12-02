@@ -283,7 +283,11 @@ def send_vk_message(text_html, jpeg_bytes=None):
 
     attachments = []
     if jpeg_bytes:
+        tmp_path = "/tmp/vk_upload.jpg"
         try:
+            with open(tmp_path, "wb") as f:
+                f.write(jpeg_bytes)
+
             r1 = requests.post(
                 "https://api.vk.com/method/photos.getMessagesUploadServer",
                 data={
@@ -294,16 +298,18 @@ def send_vk_message(text_html, jpeg_bytes=None):
                 timeout=15
             )
             up_srv = safe_vk_json(r1, "getMessagesUploadServer")
-            upload_url = up_srv.get("response", {}).get("upload_url")
+            upload_url = up_srv.get("response", {}).get("upload_url", "")
 
             if upload_url:
-                img_file = io.BytesIO(jpeg_bytes)
-                img_file.name = "image.jpg"
-                r2 = requests.post(
-                    upload_url,
-                    files={"photo": ("image.jpg", img_file, "image/jpeg")},
-                    timeout=25
-                )
+                if upload_url.startswith("http://"):
+                    upload_url = "https://" + upload_url[7:]
+
+                with open(tmp_path, "rb") as f_up:
+                    r2 = requests.post(
+                        upload_url,
+                        files={"photo": ("image.jpg", f_up, "image/jpeg")},
+                        timeout=25
+                    )
                 up_res = safe_vk_json(r2, "upload_file")
 
                 if up_res.get("photo"):
@@ -332,6 +338,9 @@ def send_vk_message(text_html, jpeg_bytes=None):
                 print(f"VK ошибка getMessagesUploadServer: {up_srv}")
         except Exception as e:
             print(f"VK исключение при загрузке фото: {e}")
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
 
     try:
         post_data = {
@@ -589,3 +598,4 @@ def publish_top_news():
 if __name__ == "__main__":
     init_db()
     publish_top_news()
+    
