@@ -15,6 +15,26 @@ CHANNEL_ID = "@glavnoe_chasa"
 MAX_BOT_TOKEN = os.environ.get("MAX_BOT_TOKEN", "").strip()
 MAX_CHAT_ID = os.environ.get("MAX_CHAT_ID", "").strip()
 
+# Ссылки для подписи внизу каждого поста (пустые ссылки отображаются как обычный текст без ошибки API)
+TG_URL = ""
+MAX_URL = "https://max.ru/channel_glavnoe_chasa"
+VK_URL = ""
+IG_URL = ""
+
+
+def build_post_footer():
+    links = [
+        ("Telegram", TG_URL),
+        ("Max", MAX_URL),
+        ("ВКонтакте", VK_URL),
+        ("Instagram", IG_URL),
+    ]
+    parts = [f'<a href="{url}">{name}</a>' if url.strip() else name for name, url in links]
+    return "\n\n" + " | ".join(parts)
+
+
+POST_FOOTER = build_post_footer()
+
 MSK_TZ = timezone(timedelta(hours=3))
 WORK_START_HOUR = 7
 WORK_END_HOUR = 1
@@ -174,7 +194,6 @@ def send_max_message(text_html, image_url=None):
                         )
                         if file_up.status_code == 200:
                             up_data = file_up.json()
-                            # MAX возвращает token либо в корне, либо внутри photos
                             img_token = up_data.get("token")
                             if not img_token and isinstance(up_data.get("photos"), dict):
                                 first_photo = next(iter(up_data["photos"].values()), {})
@@ -246,7 +265,9 @@ def try_publish_evening_digest(now_msk):
     if not body or len(body) < 200:
         return False
     date_label = f"{now_msk.day} {MONTHS_RU[now_msk.month]} {now_msk.year}"
-    full_digest = f"🗞 <b>{date_label} — итоги дня</b>\n\n{html.escape(body)}"[:4090]
+    max_digest_len = 4080 - len(POST_FOOTER)
+    digest_body = f"🗞 <b>{date_label} — итоги дня</b>\n\n{html.escape(body)}"[:max_digest_len]
+    full_digest = digest_body + POST_FOOTER
     if send_text_message(full_digest):
         conn = sqlite3.connect("news_history.db")
         conn.execute("INSERT OR IGNORE INTO daily_digests (date_key, published_at) VALUES (?, ?)", (date_key, time.time()))
@@ -333,23 +354,31 @@ def fetch_raw_article_text(entry, url, title):
 
 
 def format_post_html(title, raw_body):
+    max_body_len = 1010 - len(POST_FOOTER)
     ai = call_gemini(EDITOR_PROMPT, f"Заголовок: {title}\n\nТекст новости:\n{raw_body[:3000]}", max_tokens=450)
     if ai and len(ai) >= 140:
         lines = [l.strip() for l in ai.splitlines() if l.strip()]
         if len(lines) >= 2:
             out = f"<b>{html.escape(lines[0])}</b>\n\n" + "\n\n".join(html.escape(l) for l in lines[1:])
-            if len(out) <= 1010:
-                return out
+            if len(out) <= max_body_len:
+                return out + POST_FOOTER
     paras = [p.strip() for p in raw_body.splitlines() if p.strip()]
-    return f"<b>{html.escape(title)}</b>\n\n" + "\n\n".join(html.escape(p) for p in paras[:3])
+    out = f"<b>{html.escape(title)}</b>\n\n" + "\n\n".join(html.escape(p) for p in paras[:3])
+    if len(out) > max_body_len:
+        cut = out[:max_body_len - 3]
+        sp = cut.rfind(" ")
+        out = (cut[:sp] if sp > 400 else cut) + "..."
+    return out + POST_FOOTER
 
 
 def send_photo_post(caption_html, image_url):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
     if len(caption_html) > 1015:
-        cut = caption_html[:1012]
+        body_part = caption_html.replace(POST_FOOTER, "")
+        limit = 1012 - len(POST_FOOTER)
+        cut = body_part[:limit]
         sp = cut.rfind(" ")
-        caption_html = (cut[:sp] if sp > 500 else cut) + "..."
+        caption_html = (cut[:sp] if sp > 400 else cut) + "..." + POST_FOOTER
     tg_ok = False
     try:
         r = requests.post(url, json={"chat_id": CHANNEL_ID, "photo": image_url, "caption": caption_html, "parse_mode": "HTML"}, timeout=20)
@@ -429,4 +458,3 @@ def publish_top_news():
 if __name__ == "__main__":
     init_db()
     publish_top_news()
-        
