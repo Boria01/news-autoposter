@@ -289,7 +289,7 @@ def send_vk_message(text_html, jpeg_bytes=None):
                 f.write(jpeg_bytes)
 
             r1 = requests.post(
-                "https://api.vk.com/method/photos.getMessagesUploadServer",
+                "https://api.vk.com/method/photos.getWallUploadServer",
                 data={
                     "group_id": VK_GROUP_ID,
                     "access_token": VK_TOKEN,
@@ -297,7 +297,7 @@ def send_vk_message(text_html, jpeg_bytes=None):
                 },
                 timeout=15
             )
-            up_srv = safe_vk_json(r1, "getMessagesUploadServer")
+            up_srv = safe_vk_json(r1, "getWallUploadServer")
             upload_url = up_srv.get("response", {}).get("upload_url", "")
 
             if upload_url:
@@ -314,8 +314,9 @@ def send_vk_message(text_html, jpeg_bytes=None):
 
                 if up_res.get("photo"):
                     r3 = requests.post(
-                        "https://api.vk.com/method/photos.saveMessagesPhoto",
+                        "https://api.vk.com/method/photos.saveWallPhoto",
                         data={
+                            "group_id": VK_GROUP_ID,
                             "photo": up_res["photo"],
                             "server": up_res["server"],
                             "hash": up_res["hash"],
@@ -324,18 +325,18 @@ def send_vk_message(text_html, jpeg_bytes=None):
                         },
                         timeout=15
                     )
-                    saved = safe_vk_json(r3, "saveMessagesPhoto")
+                    saved = safe_vk_json(r3, "saveWallPhoto")
                     photo_list = saved.get("response", [])
                     if photo_list:
                         p = photo_list[0]
                         attachments.append(f"photo{p['owner_id']}_{p['id']}")
                         print(f"VK: фото загружено (photo{p['owner_id']}_{p['id']})")
                     else:
-                        print(f"VK ошибка saveMessagesPhoto: {saved}")
+                        print(f"VK ошибка saveWallPhoto: {saved}")
                 else:
                     print(f"VK ошибка upload_file: {up_res}")
             else:
-                print(f"VK ошибка getMessagesUploadServer: {up_srv}")
+                print(f"VK ошибка getWallUploadServer: {up_srv}")
         except Exception as e:
             print(f"VK исключение при загрузке фото: {e}")
         finally:
@@ -598,4 +599,3 @@ def publish_top_news():
 if __name__ == "__main__":
     init_db()
     publish_top_news()
-    
