@@ -26,7 +26,8 @@ jobs:
           python-version: '3.11'
 
       - name: Устанавливаем зависимости
-        run: pip install feedparser requests
+        run: pip install feedparser requests Pillow
+        
 
       - name: Запускаем бота
         env:
