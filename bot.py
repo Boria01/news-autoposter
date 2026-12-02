@@ -267,33 +267,44 @@ def format_vk_text(text_html):
     return body
 
 
+def safe_vk_json(resp, step_name):
+    try:
+        return resp.json()
+    except Exception:
+        print(f"VK не-JSON на шаге {step_name} (HTTP {resp.status_code}): {resp.text[:200]}")
+        return {}
+
+
 def send_vk_message(text_html, jpeg_bytes=None):
     if not VK_TOKEN or not VK_GROUP_ID:
         print("VK: не заданы VK_TOKEN или VK_GROUP_ID")
         return False
 
-    try:
-        attachments = []
-        if jpeg_bytes:
-            up_srv = requests.post(
+    attachments = []
+    if jpeg_bytes:
+        try:
+            r1 = requests.post(
                 "https://api.vk.com/method/photos.getMessagesUploadServer",
                 data={
+                    "group_id": VK_GROUP_ID,
                     "access_token": VK_TOKEN,
                     "v": VK_API_VERSION
                 },
                 timeout=15
-            ).json()
-
+            )
+            up_srv = safe_vk_json(r1, "getMessagesUploadServer")
             upload_url = up_srv.get("response", {}).get("upload_url")
+
             if upload_url:
-                up_res = requests.post(
+                r2 = requests.post(
                     upload_url,
                     files={"photo": ("image.jpg", jpeg_bytes, "image/jpeg")},
                     timeout=25
-                ).json()
+                )
+                up_res = safe_vk_json(r2, "upload_file")
 
                 if up_res.get("photo"):
-                    saved = requests.post(
+                    r3 = requests.post(
                         "https://api.vk.com/method/photos.saveMessagesPhoto",
                         data={
                             "photo": up_res["photo"],
@@ -303,8 +314,8 @@ def send_vk_message(text_html, jpeg_bytes=None):
                             "v": VK_API_VERSION
                         },
                         timeout=15
-                    ).json()
-
+                    )
+                    saved = safe_vk_json(r3, "saveMessagesPhoto")
                     photo_list = saved.get("response", [])
                     if photo_list:
                         p = photo_list[0]
@@ -313,12 +324,13 @@ def send_vk_message(text_html, jpeg_bytes=None):
                     else:
                         print(f"VK ошибка saveMessagesPhoto: {saved}")
                 else:
-                    print(f"VK ошибка загрузки на сервер: {up_res}")
+                    print(f"VK ошибка upload_file: {up_res}")
             else:
                 print(f"VK ошибка getMessagesUploadServer: {up_srv}")
-        else:
-            print("VK: jpeg_bytes пустой, публикуем без фото")
+        except Exception as e:
+            print(f"VK исключение при загрузке фото: {e}")
 
+    try:
         post_data = {
             "owner_id": f"-{VK_GROUP_ID}",
             "from_group": 1,
@@ -329,11 +341,12 @@ def send_vk_message(text_html, jpeg_bytes=None):
         if attachments:
             post_data["attachments"] = ",".join(attachments)
 
-        res = requests.post(
+        r4 = requests.post(
             "https://api.vk.com/method/wall.post",
             data=post_data,
             timeout=20
-        ).json()
+        )
+        res = safe_vk_json(r4, "wall.post")
 
         if "response" in res:
             print("VK: пост успешно опубликован.")
@@ -342,7 +355,7 @@ def send_vk_message(text_html, jpeg_bytes=None):
             print(f"VK ошибка wall.post: {res}")
             return False
     except Exception as e:
-        print(f"VK исключение: {e}")
+        print(f"VK исключение wall.post: {e}")
         return False
 
 
