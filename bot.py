@@ -429,7 +429,8 @@ def send_photo_post(caption_html, image_url, source_url=None):
 
     if tg_ok:
         send_max_message(caption_html, image_url=image_url)
-        send_vk_message(caption_html, source_url=source_url)
+                send_vk_message(caption_html, source_url=image_url)
+        
     return tg_ok
 
 
