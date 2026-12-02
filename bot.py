@@ -210,9 +210,10 @@ def send_max_message(text_html, jpeg_bytes=None):
             if up_req.status_code == 200:
                 upload_url = up_req.json().get("url")
                 if upload_url:
+                    img_file = io.BytesIO(jpeg_bytes)
                     file_up = requests.post(
                         upload_url,
-                        files={"data": ("image.jpg", jpeg_bytes, "image/jpeg")},
+                        files={"data": ("image.jpg", img_file, "image/jpeg")},
                         timeout=25
                     )
                     if file_up.status_code == 200:
@@ -296,9 +297,11 @@ def send_vk_message(text_html, jpeg_bytes=None):
             upload_url = up_srv.get("response", {}).get("upload_url")
 
             if upload_url:
+                img_file = io.BytesIO(jpeg_bytes)
+                img_file.name = "image.jpg"
                 r2 = requests.post(
                     upload_url,
-                    files={"photo": ("image.jpg", jpeg_bytes, "image/jpeg")},
+                    files={"photo": ("image.jpg", img_file, "image/jpeg")},
                     timeout=25
                 )
                 up_res = safe_vk_json(r2, "upload_file")
