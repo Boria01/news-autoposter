@@ -12,6 +12,9 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 CHANNEL_ID = "@glavnoe_chasa"
 
+MAX_BOT_TOKEN = os.environ.get("MAX_BOT_TOKEN", "").strip()
+MAX_CHAT_ID = os.environ.get("MAX_CHAT_ID", "").strip()
+
 MSK_TZ = timezone(timedelta(hours=3))
 WORK_START_HOUR = 7
 WORK_END_HOUR = 1
@@ -145,11 +148,80 @@ def call_gemini(system_prompt, user_text, max_tokens=500):
         return None
 
 
+def send_max_message(text_html, image_url=None):
+    if not MAX_BOT_TOKEN or not MAX_CHAT_ID:
+        return False
+    headers = {"Authorization": MAX_BOT_TOKEN}
+    attachments = []
+
+    try:
+        if image_url:
+            img_resp = requests.get(image_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=12)
+            if img_resp.status_code == 200 and img_resp.content:
+                up_req = requests.post(
+                    "https://platform-api.max.ru/uploads",
+                    params={"type": "image"},
+                    headers=headers,
+                    timeout=15
+                )
+                if up_req.status_code == 200:
+                    upload_url = up_req.json().get("url")
+                    if upload_url:
+                        file_up = requests.post(
+                            upload_url,
+                            files={"data": ("image.jpg", img_resp.content, "image/jpeg")},
+                            timeout=25
+                        )
+                        if file_up.status_code == 200:
+                            up_data = file_up.json()
+                            # MAX возвращает token либо в корне, либо внутри photos
+                            img_token = up_data.get("token")
+                            if not img_token and isinstance(up_data.get("photos"), dict):
+                                first_photo = next(iter(up_data["photos"].values()), {})
+                                img_token = first_photo.get("token")
+                            if img_token:
+                                attachments.append({
+                                    "type": "image",
+                                    "payload": {"token": img_token}
+                                })
+                        else:
+                            print(f"MAX ошибка загрузки файла ({file_up.status_code}): {file_up.text[:150]}")
+                else:
+                    print(f"MAX ошибка получения upload_url ({up_req.status_code}): {up_req.text[:150]}")
+
+        payload = {
+            "text": text_html[:3900],
+            "format": "html"
+        }
+        if attachments:
+            payload["attachments"] = attachments
+
+        msg_resp = requests.post(
+            "https://platform-api.max.ru/messages",
+            params={"chat_id": MAX_CHAT_ID},
+            headers={**headers, "Content-Type": "application/json"},
+            json=payload,
+            timeout=20
+        )
+        if msg_resp.status_code == 200:
+            print("MAX: пост успешно опубликован.")
+            return True
+        else:
+            print(f"MAX ошибка отправки сообщения ({msg_resp.status_code}): {msg_resp.text[:200]}")
+            return False
+    except Exception as e:
+        print(f"MAX исключение при отправке: {e}")
+        return False
+
+
 def send_text_message(text):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
     try:
         r = requests.post(url, json={"chat_id": CHANNEL_ID, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}, timeout=15)
-        return r.status_code == 200
+        if r.status_code == 200:
+            send_max_message(text)
+            return True
+        return False
     except Exception as e:
         print(f"Ошибка текста: {e}")
         return False
@@ -278,17 +350,22 @@ def send_photo_post(caption_html, image_url):
         cut = caption_html[:1012]
         sp = cut.rfind(" ")
         caption_html = (cut[:sp] if sp > 500 else cut) + "..."
+    tg_ok = False
     try:
         r = requests.post(url, json={"chat_id": CHANNEL_ID, "photo": image_url, "caption": caption_html, "parse_mode": "HTML"}, timeout=20)
         if r.status_code == 200:
-            return True
-        img = requests.get(image_url, timeout=10)
-        if img.status_code == 200:
-            up = requests.post(url, data={"chat_id": CHANNEL_ID, "caption": caption_html, "parse_mode": "HTML"}, files={"photo": ("image.jpg", img.content, "image/jpeg")}, timeout=25)
-            return up.status_code == 200
+            tg_ok = True
+        else:
+            img = requests.get(image_url, timeout=10)
+            if img.status_code == 200:
+                up = requests.post(url, data={"chat_id": CHANNEL_ID, "caption": caption_html, "parse_mode": "HTML"}, files={"photo": ("image.jpg", img.content, "image/jpeg")}, timeout=25)
+                tg_ok = (up.status_code == 200)
     except Exception as e:
         print(f"Ошибка фото: {e}")
-    return False
+
+    if tg_ok:
+        send_max_message(caption_html, image_url=image_url)
+    return tg_ok
 
 
 def publish_top_news():
@@ -352,4 +429,4 @@ def publish_top_news():
 if __name__ == "__main__":
     init_db()
     publish_top_news()
-    
+        
