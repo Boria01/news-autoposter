@@ -16,10 +16,9 @@ MAX_BOT_TOKEN = os.environ.get("MAX_BOT_TOKEN", "").strip()
 MAX_CHAT_ID = os.environ.get("MAX_CHAT_ID", "").strip()
 
 # Ссылки для подписи внизу каждого поста (пустые ссылки отображаются как обычный текст без ошибки API)
-TG_URL = ""
+TG_URL = "https://t.me/glavnoe_chasa"
 MAX_URL = "https://max.ru/channel_glavnoe_chasa"
 VK_URL = ""
-IG_URL = ""
 
 
 def build_post_footer():
@@ -27,7 +26,6 @@ def build_post_footer():
         ("Telegram", TG_URL),
         ("Max", MAX_URL),
         ("ВКонтакте", VK_URL),
-        ("Instagram", IG_URL),
     ]
     parts = [f'<a href="{url}">{name}</a>' if url.strip() else name for name, url in links]
     return "\n\n" + " | ".join(parts)
