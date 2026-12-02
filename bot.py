@@ -240,7 +240,7 @@ def send_vk_message(text_html, source_url=None):
     if not VK_TOKEN or not VK_GROUP_ID:
         return False
     try:
-        post_data = {
+        base_data = {
             "owner_id": f"-{VK_GROUP_ID}",
             "from_group": 1,
             "message": format_vk_text(text_html)[:3900],
@@ -248,9 +248,13 @@ def send_vk_message(text_html, source_url=None):
             "v": VK_API_VERSION
         }
         if source_url:
-            post_data["attachments"] = source_url
+            res = requests.post("https://api.vk.com/method/wall.post", data={**base_data, "attachments": source_url}, timeout=20).json()
+            if "response" in res:
+                print("VK: пост со ссылкой и картинкой опубликован.")
+                return True
+            print(f"VK: сайт не отдал картинку для сниппета, публикуем без карточки ({res.get('error', {}).get('error_msg', '')})")
 
-        res = requests.post("https://api.vk.com/method/wall.post", data=post_data, timeout=20).json()
+        res = requests.post("https://api.vk.com/method/wall.post", data=base_data, timeout=20).json()
         if "response" in res:
             print("VK: пост успешно опубликован.")
             return True
@@ -259,6 +263,7 @@ def send_vk_message(text_html, source_url=None):
     except Exception as e:
         print(f"VK исключение: {e}")
         return False
+        
 
 
 def send_text_message(text):
