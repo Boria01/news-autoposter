@@ -1,5 +1,4 @@
 import os
-import io
 import time
 import sqlite3
 import re
@@ -7,7 +6,6 @@ import html
 from datetime import datetime, timezone, timedelta
 import feedparser
 import requests
-from PIL import Image
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -171,62 +169,41 @@ def call_gemini(system_prompt, user_text, max_tokens=500):
         return None
 
 
-def download_jpeg_bytes(image_url):
-    try:
-        resp = requests.get(
-            image_url,
-            headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36",
-                "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
-            },
-            timeout=15
-        )
-        if resp.status_code != 200 or not resp.content:
-            print(f"IMG ошибка скачивания ({resp.status_code}): {image_url}")
-            return None
-        img = Image.open(io.BytesIO(resp.content)).convert("RGB")
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=90)
-        return buf.getvalue()
-    except Exception as e:
-        print(f"IMG ошибка конвертации: {e}")
-        return None
-
-
-def send_max_message(text_html, jpeg_bytes=None):
+def send_max_message(text_html, image_url=None):
     if not MAX_BOT_TOKEN or not MAX_CHAT_ID:
         return False
     headers = {"Authorization": MAX_BOT_TOKEN}
     attachments = []
 
     try:
-        if jpeg_bytes:
-            up_req = requests.post(
-                "https://platform-api.max.ru/uploads",
-                params={"type": "image"},
-                headers=headers,
-                timeout=15
-            )
-            if up_req.status_code == 200:
-                upload_url = up_req.json().get("url")
-                if upload_url:
-                    img_file = io.BytesIO(jpeg_bytes)
-                    file_up = requests.post(
-                        upload_url,
-                        files={"data": ("image.jpg", img_file, "image/jpeg")},
-                        timeout=25
-                    )
-                    if file_up.status_code == 200:
-                        up_data = file_up.json()
-                        img_token = up_data.get("token")
-                        if not img_token and isinstance(up_data.get("photos"), dict):
-                            first_photo = next(iter(up_data["photos"].values()), {})
-                            img_token = first_photo.get("token")
-                        if img_token:
-                            attachments.append({
-                                "type": "image",
-                                "payload": {"token": img_token}
-                            })
+        if image_url:
+            img_resp = requests.get(image_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=12)
+            if img_resp.status_code == 200 and img_resp.content:
+                up_req = requests.post(
+                    "https://platform-api.max.ru/uploads",
+                    params={"type": "image"},
+                    headers=headers,
+                    timeout=15
+                )
+                if up_req.status_code == 200:
+                    upload_url = up_req.json().get("url")
+                    if upload_url:
+                        file_up = requests.post(
+                            upload_url,
+                            files={"data": ("image.jpg", img_resp.content, "image/jpeg")},
+                            timeout=25
+                        )
+                        if file_up.status_code == 200:
+                            up_data = file_up.json()
+                            img_token = up_data.get("token")
+                            if not img_token and isinstance(up_data.get("photos"), dict):
+                                first_photo = next(iter(up_data["photos"].values()), {})
+                                img_token = first_photo.get("token")
+                            if img_token:
+                                attachments.append({
+                                    "type": "image",
+                                    "payload": {"token": img_token}
+                                })
 
         payload = {
             "text": text_html[:3900],
@@ -251,98 +228,18 @@ def send_max_message(text_html, jpeg_bytes=None):
     except Exception as e:
         print(f"MAX исключение: {e}")
         return False
-
-
-def format_vk_text(text_html):
+        def format_vk_text(text_html):
     body = text_html.replace(POST_FOOTER, "")
     body = re.sub(r'<[^>]+>', '', body)
     body = html.unescape(body).strip()
 
-    vk_links = []
-    for name, url in [("Telegram", TG_URL), ("Max", MAX_URL), ("ВКонтакте", VK_URL)]:
-        if url.strip():
-            vk_links.append(f"{name}: {url.strip()}")
-
-    if vk_links:
-        return body + "\n\n" + "\n".join(vk_links)
-    return body
+    vk_links = [f"{name}: {url.strip()}" for name, url in [("Telegram", TG_URL), ("Max", MAX_URL), ("ВКонтакте", VK_URL)] if url.strip()]
+    return (body + "\n\n" + "\n".join(vk_links)) if vk_links else body
 
 
-def safe_vk_json(resp, step_name):
-    try:
-        return resp.json()
-    except Exception:
-        print(f"VK не-JSON на шаге {step_name} (HTTP {resp.status_code}): {resp.text[:200]}")
-        return {}
-
-
-def send_vk_message(text_html, jpeg_bytes=None):
+def send_vk_message(text_html, source_url=None):
     if not VK_TOKEN or not VK_GROUP_ID:
-        print("VK: не заданы VK_TOKEN или VK_GROUP_ID")
         return False
-
-    attachments = []
-    if jpeg_bytes:
-        tmp_path = "/tmp/vk_upload.jpg"
-        try:
-            with open(tmp_path, "wb") as f:
-                f.write(jpeg_bytes)
-
-            r1 = requests.post(
-                "https://api.vk.com/method/photos.getWallUploadServer",
-                data={
-                    "group_id": VK_GROUP_ID,
-                    "access_token": VK_TOKEN,
-                    "v": VK_API_VERSION
-                },
-                timeout=15
-            )
-            up_srv = safe_vk_json(r1, "getWallUploadServer")
-            upload_url = up_srv.get("response", {}).get("upload_url", "")
-
-            if upload_url:
-                if upload_url.startswith("http://"):
-                    upload_url = "https://" + upload_url[7:]
-
-                with open(tmp_path, "rb") as f_up:
-                    r2 = requests.post(
-                        upload_url,
-                        files={"photo": ("image.jpg", f_up, "image/jpeg")},
-                        timeout=25
-                    )
-                up_res = safe_vk_json(r2, "upload_file")
-
-                if up_res.get("photo"):
-                    r3 = requests.post(
-                        "https://api.vk.com/method/photos.saveWallPhoto",
-                        data={
-                            "group_id": VK_GROUP_ID,
-                            "photo": up_res["photo"],
-                            "server": up_res["server"],
-                            "hash": up_res["hash"],
-                            "access_token": VK_TOKEN,
-                            "v": VK_API_VERSION
-                        },
-                        timeout=15
-                    )
-                    saved = safe_vk_json(r3, "saveWallPhoto")
-                    photo_list = saved.get("response", [])
-                    if photo_list:
-                        p = photo_list[0]
-                        attachments.append(f"photo{p['owner_id']}_{p['id']}")
-                        print(f"VK: фото загружено (photo{p['owner_id']}_{p['id']})")
-                    else:
-                        print(f"VK ошибка saveWallPhoto: {saved}")
-                else:
-                    print(f"VK ошибка upload_file: {up_res}")
-            else:
-                print(f"VK ошибка getWallUploadServer: {up_srv}")
-        except Exception as e:
-            print(f"VK исключение при загрузке фото: {e}")
-        finally:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
-
     try:
         post_data = {
             "owner_id": f"-{VK_GROUP_ID}",
@@ -351,24 +248,17 @@ def send_vk_message(text_html, jpeg_bytes=None):
             "access_token": VK_TOKEN,
             "v": VK_API_VERSION
         }
-        if attachments:
-            post_data["attachments"] = ",".join(attachments)
+        if source_url:
+            post_data["attachments"] = source_url
 
-        r4 = requests.post(
-            "https://api.vk.com/method/wall.post",
-            data=post_data,
-            timeout=20
-        )
-        res = safe_vk_json(r4, "wall.post")
-
+        res = requests.post("https://api.vk.com/method/wall.post", data=post_data, timeout=20).json()
         if "response" in res:
             print("VK: пост успешно опубликован.")
             return True
-        else:
-            print(f"VK ошибка wall.post: {res}")
-            return False
+        print(f"VK ошибка wall.post: {res}")
+        return False
     except Exception as e:
-        print(f"VK исключение wall.post: {e}")
+        print(f"VK исключение: {e}")
         return False
 
 
@@ -511,7 +401,7 @@ def format_post_html(title, raw_body):
     return out + POST_FOOTER
 
 
-def send_photo_post(caption_html, image_url):
+def send_photo_post(caption_html, image_url, source_url=None):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
     if len(caption_html) > 1015:
         body_part = caption_html.replace(POST_FOOTER, "")
@@ -520,21 +410,22 @@ def send_photo_post(caption_html, image_url):
         sp = cut.rfind(" ")
         caption_html = (cut[:sp] if sp > 400 else cut) + "..." + POST_FOOTER
 
-    jpeg_bytes = download_jpeg_bytes(image_url)
     tg_ok = False
     try:
         r = requests.post(url, json={"chat_id": CHANNEL_ID, "photo": image_url, "caption": caption_html, "parse_mode": "HTML"}, timeout=20)
         if r.status_code == 200:
             tg_ok = True
-        elif jpeg_bytes:
-            up = requests.post(url, data={"chat_id": CHANNEL_ID, "caption": caption_html, "parse_mode": "HTML"}, files={"photo": ("image.jpg", jpeg_bytes, "image/jpeg")}, timeout=25)
-            tg_ok = (up.status_code == 200)
+        else:
+            img = requests.get(image_url, timeout=10)
+            if img.status_code == 200:
+                up = requests.post(url, data={"chat_id": CHANNEL_ID, "caption": caption_html, "parse_mode": "HTML"}, files={"photo": ("image.jpg", img.content, "image/jpeg")}, timeout=25)
+                tg_ok = (up.status_code == 200)
     except Exception as e:
         print(f"Ошибка фото: {e}")
 
     if tg_ok:
-        send_max_message(caption_html, jpeg_bytes=jpeg_bytes)
-        send_vk_message(caption_html, jpeg_bytes=jpeg_bytes)
+        send_max_message(caption_html, image_url=image_url)
+        send_vk_message(caption_html, source_url=source_url)
     return tg_ok
 
 
@@ -590,7 +481,7 @@ def publish_top_news():
         if now.minute in (29, 59):
             time.sleep(60 - now.second)
             
-        if send_photo_post(post_html, best["image_url"]):
+        if send_photo_post(post_html, best["image_url"], source_url=best["link"]):
             print(f"[{now_msk.strftime('%H:%M')} МСК] Опубликовано ({len(post_html)} зн.): {best['title']}")
             mark_as_posted(best["link"], best["title"], best["keywords"])
             return
