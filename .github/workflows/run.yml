@@ -32,6 +32,8 @@ jobs:
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MAX_BOT_TOKEN: ${{ secrets.MAX_BOT_TOKEN }}
+          MAX_CHAT_ID: ${{ secrets.MAX_CHAT_ID }}
         run: python bot.py
 
       - name: Сохраняем историю постов в базу
@@ -44,3 +46,4 @@ jobs:
             git pull --rebase origin main || true
             git push
           fi
+          
