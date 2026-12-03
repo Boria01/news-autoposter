@@ -15,9 +15,8 @@ CHANNEL_ID = "@glavnoe_chasa"
 MAX_BOT_TOKEN = os.environ.get("MAX_BOT_TOKEN", "").strip()
 MAX_CHAT_ID = os.environ.get("MAX_CHAT_ID", "").strip()
 
-VK_CLIENT_ID = os.environ.get("VK_CLIENT_ID", "").strip()
-VK_DEVICE_ID = os.environ.get("VK_DEVICE_ID", "").strip()
-VK_REFRESH_TOKEN = os.environ.get("VK_REFRESH_TOKEN", "").strip()
+VK_TOKEN = os.environ.get("VK_TOKEN", "").strip()
+VK_USER_TOKEN = os.environ.get("VK_USER_TOKEN", "").strip()
 VK_GROUP_ID = os.environ.get("VK_GROUP_ID", "").strip().lstrip("-")
 
 TG_URL = "https://t.me/glavnoe_chasa"
@@ -103,55 +102,8 @@ def init_db():
     c = conn.cursor()
     c.execute("CREATE TABLE IF NOT EXISTS posted_news (id INTEGER PRIMARY KEY AUTOINCREMENT, link TEXT UNIQUE, title TEXT, keywords TEXT, published_at REAL)")
     c.execute("CREATE TABLE IF NOT EXISTS daily_digests (date_key TEXT PRIMARY KEY, published_at REAL)")
-    c.execute("CREATE TABLE IF NOT EXISTS vk_auth (id INTEGER PRIMARY KEY CHECK (id = 1), refresh_token TEXT, updated_at REAL)")
     conn.commit()
     conn.close()
-
-
-def get_vk_access_token():
-    if not VK_CLIENT_ID or not VK_DEVICE_ID or not VK_GROUP_ID:
-        return None
-    conn = sqlite3.connect("news_history.db")
-    c = conn.cursor()
-    c.execute("SELECT refresh_token FROM vk_auth WHERE id = 1")
-    row = c.fetchone()
-    current_refresh = row[0] if (row and row[0]) else VK_REFRESH_TOKEN
-    conn.close()
-
-    if not current_refresh:
-        return None
-
-    try:
-        resp = requests.post(
-            "https://id.vk.com/oauth2/auth",
-            data={
-                "grant_type": "refresh_token",
-                "refresh_token": current_refresh,
-                "client_id": VK_CLIENT_ID,
-                "device_id": VK_DEVICE_ID,
-                "state": "glavnoe_chasa_refresh"
-            },
-            timeout=15
-        )
-        data = resp.json()
-        access_token = data.get("access_token")
-        new_refresh = data.get("refresh_token")
-
-        if access_token and new_refresh:
-            conn = sqlite3.connect("news_history.db")
-            conn.execute(
-                "INSERT OR REPLACE INTO vk_auth (id, refresh_token, updated_at) VALUES (1, ?, ?)",
-                (new_refresh, time.time())
-            )
-            conn.commit()
-            conn.close()
-            return access_token
-
-        print(f"VK ошибка обновления токена: {data}")
-        return None
-    except Exception as e:
-        print(f"VK исключение обновления токена: {e}")
-        return None
 
 
 def html_to_vk_text(text_html):
@@ -164,8 +116,7 @@ def html_to_vk_text(text_html):
 
 
 def send_vk_post(text_html, image_url=None):
-    access_token = get_vk_access_token()
-    if not access_token:
+    if not VK_TOKEN or not VK_GROUP_ID:
         return False
 
     vk_text = html_to_vk_text(text_html)
@@ -173,12 +124,12 @@ def send_vk_post(text_html, image_url=None):
     api_ver = "5.199"
 
     try:
-        if image_url:
+        if image_url and VK_USER_TOKEN:
             img_resp = requests.get(image_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=12)
             if img_resp.status_code == 200 and img_resp.content:
                 srv = requests.post(
                     "https://api.vk.com/method/photos.getWallUploadServer",
-                    data={"group_id": VK_GROUP_ID, "access_token": access_token, "v": api_ver},
+                    data={"group_id": VK_GROUP_ID, "access_token": VK_USER_TOKEN, "v": api_ver},
                     timeout=15
                 ).json()
                 upload_url = srv.get("response", {}).get("upload_url")
@@ -196,7 +147,7 @@ def send_vk_post(text_html, image_url=None):
                                 "photo": up["photo"],
                                 "server": up["server"],
                                 "hash": up["hash"],
-                                "access_token": access_token,
+                                "access_token": VK_USER_TOKEN,
                                 "v": api_ver
                             },
                             timeout=15
@@ -204,6 +155,8 @@ def send_vk_post(text_html, image_url=None):
                         ph = saved.get("response", [])
                         if ph:
                             attachments = f"photo{ph[0]['owner_id']}_{ph[0]['id']}"
+                        else:
+                            print(f"VK ошибка saveWallPhoto: {saved}")
                 else:
                     print(f"VK ошибка getWallUploadServer: {srv}")
 
@@ -211,7 +164,7 @@ def send_vk_post(text_html, image_url=None):
             "owner_id": f"-{VK_GROUP_ID}",
             "from_group": 1,
             "message": vk_text[:15000],
-            "access_token": access_token,
+            "access_token": VK_TOKEN,
             "v": api_ver
         }
         if attachments:
@@ -219,7 +172,7 @@ def send_vk_post(text_html, image_url=None):
 
         res = requests.post("https://api.vk.com/method/wall.post", data=post_data, timeout=20).json()
         if "response" in res:
-            print(f"VK: пост успешно опубликован (post_id={res['response'].get('post_id')}).")
+            print(f"VK: пост успешно опубликован (post_id={res['response'].get('post_id')}, photo={bool(attachments)}).")
             return True
         print(f"VK ошибка публикации: {res}")
         return False
@@ -544,4 +497,3 @@ def publish_top_news():
 if __name__ == "__main__":
     init_db()
     publish_top_news()
-   
