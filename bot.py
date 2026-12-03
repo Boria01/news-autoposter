@@ -1,4 +1,5 @@
 import os
+import io
 import time
 import sqlite3
 import re
@@ -6,6 +7,7 @@ import html
 from datetime import datetime, timezone, timedelta
 import feedparser
 import requests
+from PIL import Image
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -18,6 +20,9 @@ MAX_CHAT_ID = os.environ.get("MAX_CHAT_ID", "").strip()
 VK_TOKEN = os.environ.get("VK_TOKEN", "").strip()
 VK_USER_TOKEN = os.environ.get("VK_USER_TOKEN", "").strip()
 VK_GROUP_ID = os.environ.get("VK_GROUP_ID", "").strip().lstrip("-")
+
+IG_USER_ID = os.environ.get("IG_USER_ID", "").strip()
+IG_ACCESS_TOKEN = os.environ.get("IG_ACCESS_TOKEN", "").strip()
 
 TG_URL = "https://t.me/glavnoe_chasa"
 MAX_URL = "https://max.ru/channel_glavnoe_chasa"
@@ -113,6 +118,145 @@ def html_to_vk_text(text_html):
     text = html.unescape(text).strip()
     vk_footer = f"\n\nTelegram: {TG_URL}\nMax: {MAX_URL}"
     return text + vk_footer
+
+
+def html_to_ig_text(text_html):
+    text = text_html.replace(POST_FOOTER, "")
+    text = re.sub(r'<a\s+href="([^"]+)">([^<]+)</a>', r'\2 (\1)', text)
+    text = re.sub(r'<[^>]+>', '', text)
+    text = html.unescape(text).strip()
+    ig_footer = "\n\nTelegram: @glavnoe_chasa\nВК: vk.ru/glavnoe_chasa"
+    max_len = 2150 - len(ig_footer)
+    if len(text) > max_len:
+        text = text[:max_len - 3].rsplit(" ", 1)[0] + "..."
+    return text + ig_footer
+
+
+def prepare_ig_image_bytes(image_url):
+    resp = requests.get(image_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+    if resp.status_code != 200 or not resp.content:
+        return None
+    img = Image.open(io.BytesIO(resp.content)).convert("RGB")
+    w, h = img.size
+    if w < 100 or h < 100:
+        return None
+
+    ratio = w / h
+    # Instagram поддерживает соотношение сторон от 0.8 (4:5) до 1.91 (1.91:1)
+    if ratio < 0.8:
+        new_h = int(w / 0.8)
+        top = (h - new_h) // 2
+        img = img.crop((0, top, w, top + new_h))
+    elif ratio > 1.91:
+        new_w = int(h * 1.91)
+        left = (w - new_w) // 2
+        img = img.crop((left, 0, left + new_w, h))
+
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=90)
+    return buf.getvalue()
+
+
+def get_public_tg_file_url(file_id):
+    r = requests.get(
+        f"https://api.telegram.org/bot{BOT_TOKEN}/getFile",
+        params={"file_id": file_id},
+        timeout=15
+    ).json()
+    file_path = r.get("result", {}).get("file_path")
+    if file_path:
+        return f"https://api.telegram.org/file/bot{BOT_TOKEN}/{file_path}"
+    return None
+
+
+def send_ig_post(caption_html, image_url, tg_file_id=None):
+    if not IG_USER_ID or not IG_ACCESS_TOKEN or not image_url:
+        return False
+
+    ig_caption = html_to_ig_text(caption_html)
+    api_base = f"https://graph.facebook.com/v21.0/{IG_USER_ID}"
+
+    try:
+        public_img_url = None
+        img_bytes = prepare_ig_image_bytes(image_url)
+
+        if img_bytes and BOT_TOKEN:
+            # Загружаем подготовленный JPEG через Telegram, чтобы Meta гарантированно скачала файл по HTTPS без блокировок РФ-СМИ
+            up = requests.post(
+                f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto",
+                data={"chat_id": CHANNEL_ID, "disable_notification": True},
+                files={"photo": ("ig_post.jpg", img_bytes, "image/jpeg")},
+                timeout=25
+            ).json()
+            if up.get("ok"):
+                photos = up["result"].get("photo", [])
+                msg_id = up["result"].get("message_id")
+                if photos:
+                    public_img_url = get_public_tg_file_url(photos[-1]["file_id"])
+                # Удаляем техническое пустое фото из канала сразу после получения ссылки
+                if msg_id:
+                    requests.post(
+                        f"https://api.telegram.org/bot{BOT_TOKEN}/deleteMessage",
+                        json={"chat_id": CHANNEL_ID, "message_id": msg_id},
+                        timeout=10
+                    )
+
+        if not public_img_url and tg_file_id:
+            public_img_url = get_public_tg_file_url(tg_file_id)
+
+        if not public_img_url:
+            public_img_url = image_url
+
+        # Шаг 1: создание медиа-контейнера
+        c_res = requests.post(
+            f"{api_base}/media",
+            data={
+                "image_url": public_img_url,
+                "caption": ig_caption,
+                "access_token": IG_ACCESS_TOKEN
+            },
+            timeout=25
+        ).json()
+
+        creation_id = c_res.get("id")
+        if not creation_id:
+            print(f"IG ошибка создания контейнера: {c_res}")
+            return False
+
+        # Шаг 2: ожидание готовности контейнера
+        for _ in range(10):
+            time.sleep(2)
+            st = requests.get(
+                f"https://graph.facebook.com/v21.0/{creation_id}",
+                params={"fields": "status_code", "access_token": IG_ACCESS_TOKEN},
+                timeout=15
+            ).json()
+            code = st.get("status_code")
+            if code == "FINISHED":
+                break
+            if code == "ERROR":
+                print(f"IG ошибка обработки медиа: {st}")
+                return False
+
+        # Шаг 3: публикация
+        p_res = requests.post(
+            f"{api_base}/media_publish",
+            data={
+                "creation_id": creation_id,
+                "access_token": IG_ACCESS_TOKEN
+            },
+            timeout=25
+        ).json()
+
+        if "id" in p_res:
+            print(f"IG: пост успешно опубликован (media_id={p_res['id']}).")
+            return True
+
+        print(f"IG ошибка публикации: {p_res}")
+        return False
+    except Exception as e:
+        print(f"IG исключение публикации: {e}")
+        return False
 
 
 def send_vk_post(text_html, image_url=None):
@@ -418,21 +562,30 @@ def send_photo_post(caption_html, image_url):
         caption_html = (cut[:sp] if sp > 400 else cut) + "..." + POST_FOOTER
 
     tg_ok = False
+    tg_file_id = None
     try:
         r = requests.post(url, json={"chat_id": CHANNEL_ID, "photo": image_url, "caption": caption_html, "parse_mode": "HTML"}, timeout=20)
         if r.status_code == 200:
             tg_ok = True
+            photos = r.json().get("result", {}).get("photo", [])
+            if photos:
+                tg_file_id = photos[-1]["file_id"]
         else:
             img = requests.get(image_url, timeout=10)
             if img.status_code == 200:
                 up = requests.post(url, data={"chat_id": CHANNEL_ID, "caption": caption_html, "parse_mode": "HTML"}, files={"photo": ("image.jpg", img.content, "image/jpeg")}, timeout=25)
-                tg_ok = (up.status_code == 200)
+                if up.status_code == 200:
+                    tg_ok = True
+                    photos = up.json().get("result", {}).get("photo", [])
+                    if photos:
+                        tg_file_id = photos[-1]["file_id"]
     except Exception as e:
         print(f"Ошибка фото: {e}")
 
     if tg_ok:
         send_max_message(caption_html, image_url=image_url)
         send_vk_post(caption_html, image_url=image_url)
+        send_ig_post(caption_html, image_url=image_url, tg_file_id=tg_file_id)
     return tg_ok
 
 
