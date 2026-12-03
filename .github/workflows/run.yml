@@ -34,6 +34,10 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           MAX_BOT_TOKEN: ${{ secrets.MAX_BOT_TOKEN }}
           MAX_CHAT_ID: ${{ secrets.MAX_CHAT_ID }}
+          VK_CLIENT_ID: ${{ secrets.VK_CLIENT_ID }}
+          VK_DEVICE_ID: ${{ secrets.VK_DEVICE_ID }}
+          VK_REFRESH_TOKEN: ${{ secrets.VK_REFRESH_TOKEN }}
+          VK_GROUP_ID: ${{ secrets.VK_GROUP_ID }}
         run: python bot.py
 
       - name: Сохраняем историю постов в базу
